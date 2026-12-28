@@ -1,5 +1,7 @@
 # PlateLite
 
+![A yellow license plate assembles from code and is read by a phone. Title: I built a license plate reader with zero real training photos](docs/cover.jpg)
+
 **Offline license plate OCR for phones and edge devices.** PlateLite reads the number from a
 cropped photo of an Indian number plate. The model is 8 MB, or 2.7 MB compressed, and was
 trained without a single real photo. Files for ONNX Runtime, Android (TFLite) and Apple (Core ML) are
@@ -7,11 +9,15 @@ included, and so is everything used to make it.
 
 Created by **Mithil Maske**. Free for commercial use; [please give credit](#licence-and-credit).
 
+[Model on Hugging Face](https://huggingface.co/Mithil-AI/platelite) · [Technical report (PDF)](paper/platelite.pdf)
+
 - One-line and two-line plates
 - Photos from the front or slightly from the side
 - State series (`MH12AB1234`), BH series, commercial, EV, temporary, military and vintage formats
 - White, yellow, black, green, red and blue plates, including hand-painted block letters
 - Trained only on synthetic plates drawn by code, with no pretrained weights
+
+![Fifteen generated plates in six colours, each above the grey image the model receives](docs/generated.png)
 
 > **First release.** It reads about 3 in 4 real plates completely correctly. Do not use it on
 > its own for fines, access control or any decision where a wrong number causes harm.
@@ -39,7 +45,8 @@ print(result.text, result.confidence)
 ```
 
 Give it an image containing just the plate. It does not find plates in a full vehicle photo;
-use a plate detector first.
+use a plate detector first, such as
+[YOLOv8-License-Plate](https://github.com/mithilai/YOLOv8-License-Plate).
 
 **A little space around the plate is fine.** Accuracy holds up to about 30% extra space on each side,
 then falls. On 106 real plates:
@@ -74,6 +81,8 @@ military (both misread), and no blue, so those are barely tested.
 70 of the 106 plates and got 3 wrong. The compressed ONNX file read 78 of the 106.
 
 ### Compared with other open readers
+
+![Bar chart of plates read correctly out of 106: PlateLite 80, RapidOCR 64, fast-plate-ocr XS 39, fast-plate-ocr S 24, EasyOCR 17](docs/comparison.png)
 
 Same 106 plates, no reader fine-tuned. The letter O and the digit 0 count as equal for everyone.
 
@@ -131,9 +140,7 @@ network, the training script and the weights are all in this repository.
 
 A program picks a random number in a real Indian format, draws the plate, damages it, turns it in 3D and then
 spoils the picture the way a phone camera would. Because the program chose the number, every label is
-exactly right. Some of the results, with what the model sees below each plate:
-
-![Fifteen generated plates in six colours, each above the grey image the model receives](docs/generated.png)
+exactly right. The plates at the top of this page were all made this way.
 
 All of these numbers are random. The code is in [`platelite/synth.py`](platelite/synth.py), and the hand-painted
 lettering is in [`platelite/painted.py`](platelite/painted.py).
@@ -157,6 +164,8 @@ This generated plate shows where each slot looks:
 
 The lesson that mattered most: **test on real plates early, then fix the data.** Correct plates out of the
 106 in the final test, for each stage of development:
+
+![Line chart of plates read correctly at each stage, rising from 58 to 80 for close crops and from 22 to 82 for loose crops](docs/stages.png)
 
 | Stage | What changed | Close crop | 30% extra space |
 |---|---|---|---|
