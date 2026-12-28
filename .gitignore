@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+# Leading slash: only the top-level folder. PlateLite.mlpackage contains its own Data folder.
+/data/
+/runs/
+/real_test/
+/real_test_2/
+/real_test_3/
+/real_test_4/
+/logs/
+/work/
+*.npy

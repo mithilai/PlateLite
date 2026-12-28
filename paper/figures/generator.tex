@@ -1,0 +1,21 @@
+% How one training image is made. Images come from generated plates only.
+\begin{tikzpicture}[x=1cm,y=1cm,font=\fontsize{7.5}{9}\selectfont,
+    arr/.style={-{Stealth[length=4pt]}, black!65, line width=0.6pt},
+    hd/.style={draw=black!50, rounded corners=2pt, align=center, line width=0.5pt, minimum width=2.45cm, minimum height=0.95cm, inner sep=2pt},
+    nt/.style={align=center, text=black!75, text width=2.55cm, anchor=north, inner sep=0pt}]
+  \foreach \x/\n/\c/\t/\d in {0/1/sFour/Text/{a random number in a real Indian format},
+      2.9/2/sTwo/Artwork/{colour, one or two lines, font or painted letters, logos, border},
+      5.8/3/sTwo/Damage/{dirt, hard shadow, glare, scratches},
+      8.7/4/sOne/Pose and crop/{turned in 3D, vehicle-like background, loose crop},
+      11.6/5/sOne/Camera/{low resolution, blur, exposure, noise, JPEG, grey},
+      14.5/6/sThree/Model input/{stretched to $192\times96$, label known exactly}} {
+    \node[hd, fill=\c!16] (h\n) at (\x,0) {\textbf{\n. \t}};
+    \node[nt] at (\x,-0.62) {\d};
+  }
+  \foreach \a/\b in {1/2,2/3,3/4,4/5,5/6} \draw[arr] (h\a) -- (h\b);
+  \foreach \r/\y/\t in {0/-2.75/{UP 11 FV 2093},1/-4.6/{BR 13 J 7252},2/-6.45/{OR 94 M 9115}} {
+    \node[font=\ttfamily\footnotesize, inner sep=1pt] (t\r) at (0,\y) {\t};
+    \foreach \x/\k in {2.9/art,5.8/dmg,8.7/scene,11.6/photo,14.5/input}
+      \node[inner sep=1pt] (\k\r) at (\x,\y) {\includegraphics[width=2.4cm,height=1.6cm,keepaspectratio]{figures/gen/\k\r.png}};
+  }
+\end{tikzpicture}

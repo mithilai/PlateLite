@@ -1,0 +1,112 @@
+% Architecture of the released model. Image files come from work/paper/arch_maps.py.
+\begin{tikzpicture}[x=1cm,y=1cm,
+    font=\fontsize{7}{8.4}\selectfont,
+    arr/.style={-{Stealth[length=4.2pt]}, black!70, line width=0.6pt},
+    lin/.style={black!70, line width=0.6pt},
+    mem/.style={-{Stealth[length=4.2pt]}, sOne!85!black, line width=0.8pt},
+    blk/.style={draw=black!55, rounded corners=2pt, align=center, line width=0.5pt, inner sep=3pt},
+    op/.style={blk, minimum width=2.7cm, minimum height=0.46cm, inner sep=1.5pt},
+    add/.style={draw=black!70, circle, inner sep=0pt, minimum size=0.3cm, line width=0.5pt, fill=white, font=\footnotesize},
+    lab/.style={align=center, text=black!85, inner sep=1pt},
+    pan/.style={font=\footnotesize\bfseries, anchor=west, inner sep=0pt}]
+  % feature-map block: x, half height, width, depth, image
+  \newcommand{\fmap}[5]{%
+    \fill[sOne!45!black!35] (#1,#2) -- ++(#4,#4) -- ++(#3,0) -- ++(-#4,-#4) -- cycle;
+    \fill[sOne!60!black!45] (#1+#3,#2) -- ++(#4,#4) -- ++(0,-2*#2) -- ++(-#4,-#4) -- cycle;
+    \node[inner sep=0pt, anchor=west] at (#1,0) {\includegraphics[width=#3cm,height=\dimexpr#2cm*2\relax]{figures/arch/#5.png}};
+    \draw[black!60, line width=0.4pt] (#1,-#2) rectangle (#1+#3,#2) (#1,#2) -- ++(#4,#4) -- ++(#3,0) -- ++(0,-2*#2) -- ++(-#4,-#4) (#1+#3,#2) -- ++(#4,#4);}
+
+  % ---------------------------------------------------------------- (a) encoder half
+  \node[pan] at (0,1.95) {(a) Network};
+  \node[inner sep=0pt, anchor=west] (in) at (0,0) {\includegraphics[width=2.2cm,height=1.1cm]{figures/arch/input.png}};
+  \draw[black!60, line width=0.4pt] (0,-0.55) rectangle (2.2,0.55);
+  \fmap{2.75}{0.475}{1.9}{0.10}{c1}
+  \fmap{5.25}{0.35}{1.4}{0.17}{c2}
+  \fmap{7.20}{0.175}{1.4}{0.28}{c3}
+  \fmap{9.30}{0.175}{1.4}{0.42}{c4}
+  \fmap{11.55}{0.175}{1.4}{0.58}{c5}
+  \draw[arr] (2.23,0) -- (2.72,0); \draw[arr] (4.76,0) -- (5.22,0); \draw[arr] (6.83,0) -- (7.17,0);
+  \draw[arr] (8.89,0) -- (9.27,0); \draw[arr] (11.13,0) -- (11.52,0);
+  \node[lab, anchor=north] at (1.1,-0.68) {\textbf{Input}, normalised\\$1\times96\times192$};
+  \node[lab, anchor=north] at (3.75,-0.68) {\textbf{Stem}\\$3\times3$ conv, s2\\$24\times48\times96$};
+  \node[lab, anchor=north] at (5.98,-0.68) {\textbf{2 $\times$ IRB}\\first s2\\$48\times24\times48$};
+  \node[lab, anchor=north] at (8.0,-0.68) {\textbf{3 $\times$ IRB}\\first s(2,1)\\$80\times12\times48$};
+  \node[lab, anchor=north] at (10.1,-0.68) {\textbf{3 $\times$ IRB}\\s1\\$128\times12\times48$};
+  \node[lab, anchor=north] at (12.3,-0.68) {\textbf{\boldmath$1\times1$ conv}\\to $D=192$\\$192\times12\times48$};
+  % tokens
+  \foreach \i in {0,...,8} \draw[fill=sOne!\the\numexpr12+\i*6\relax, draw=black!50, line width=0.3pt] (13.95,-0.81+\i*0.18) rectangle ++(0.2,0.18);
+  \draw[arr] (13.5,0) -- (13.92,0);
+  \node[lab, anchor=north] at (14.05,-0.94) {576\\tokens};
+  \node[add] (pe) at (14.6,0) {$+$};
+  \draw[lin] (14.17,0) -- (pe);
+  \node[lab] (pel) at (14.6,1.22) {position\\embeddings};
+  \draw[arr] (pel) -- (pe);
+  \node[blk, fill=sOne!16, minimum height=1.5cm, minimum width=1.5cm] (enc) at (15.95,0) {\textbf{Encoder}\\\textbf{block}\\$\times\,2$};
+  \draw[arr] (pe) -- (enc);
+
+  % ---------------------------------------------------------------- (a) reader half
+  \coordinate (rail) at (15.95,-2.28);
+  \draw[sOne!85!black, line width=0.8pt] (enc.south) -- (rail) -- (2.05,-2.28);
+  \node[lab, text=sOne!75!black, fill=white, inner sep=2pt] at (10.6,-2.28) {encoded plate: $576\times192$};
+  \foreach \i in {0,...,11} \draw[fill=sTwo!\the\numexpr62-\i*4\relax, draw=black!50, line width=0.3pt] (0.35,-5.06+\i*0.17) rectangle ++(0.62,0.17);
+  \node[lab, anchor=north] at (0.72,-5.16) {\textbf{12 learned slot}\\\textbf{queries}, $12\times192$};
+  \node[add] (qa) at (2.05,-4.04) {$+$};
+  \draw[arr] (0.99,-4.04) -- (qa);
+  \draw[mem] (2.05,-2.28) -- node[right, lab, pos=0.42, text=sOne!75!black] {mean} (qa);
+  \node[blk, fill=sTwo!20, minimum height=1.5cm, minimum width=1.75cm] (rd) at (4.2,-4.04) {\textbf{Reading}\\\textbf{block}\\$\times\,2$};
+  \draw[arr] (qa) -- node[above, lab] {$Q$} (rd);
+  \draw[mem] (4.2,-2.28) -- node[right, lab, pos=0.45, text=sOne!75!black] {$K,V$} (rd.north);
+  \node[blk, fill=sThree!18, minimum height=1.5cm, minimum width=1.6cm] (mx) at (6.65,-4.04) {\textbf{Mixing}\\\textbf{block}\\$\times\,1$};
+  \draw[arr] (rd) -- (mx);
+  \node[blk, fill=black!5, minimum height=1.5cm, minimum width=1.5cm] (hd) at (8.85,-4.04) {LayerNorm\\Linear\\$192\to37$\\softmax};
+  \draw[arr] (mx) -- (hd);
+  \node[inner sep=0pt, anchor=west] at (10.15,-4.04) {\includegraphics[width=2.0cm,height=2.04cm]{figures/arch/probs.png}};
+  \draw[black!60, line width=0.4pt] (10.15,-5.06) rectangle (12.15,-3.02);
+  \draw[arr] (hd) -- (10.12,-4.04);
+  \foreach \c [count=\i from 0] in {A,P,2,0,N,B,9,5,5,8,--,--} \node[font=\ttfamily\tiny, inner sep=0pt] at (12.33,-3.105-\i*0.17) {\c};
+  \node[lab, anchor=north] at (11.15,-5.16) {\textbf{class probabilities}\\12 slots $\times$ 37 classes};
+  \node[blk, fill=sFour!13, minimum height=1.1cm] (dc) at (14.55,-3.55) {\textbf{Format-aware}\\\textbf{decoder}};
+  \draw[arr] (12.5,-3.55) -- (dc);
+  \node[lab] (tx) at (14.55,-4.98) {\texttt{\small AP20NB9558}\\confidence 0.96};
+  \draw[arr] (dc) -- (tx);
+
+  % ---------------------------------------------------------------- detail panels
+  \begin{scope}[yshift=-11.35cm, xshift=0.38cm]
+    \fill[black!3, rounded corners=3pt] (-0.05,-0.62) rectangle (5.0,5.05) (5.3,-0.62) rectangle (10.45,5.05) (10.75,-0.62) rectangle (15.95,5.05);
+    % (b)
+    \node[pan] at (0.1,4.75) {(b) Inverted residual (IRB)};
+    \node[lab] (b0) at (2.1,-0.3) {$C_{\mathrm{in}}\times H\times W$};
+    \node[op, fill=sOne!16] (b1) at (2.1,0.8) {$1\times1$ conv, expand $\times t$};
+    \node[op, fill=sOne!16] (b2) at (2.1,1.85) {$3\times3$ depthwise conv, s};
+    \node[op, fill=sOne!16] (b3) at (2.1,2.9) {$1\times1$ conv, project};
+    \node[add] (b4) at (2.1,3.75) {$+$};
+    \draw[arr] (b0) -- (b1); \draw[arr] (b1) -- node[right, lab] {BN, ReLU6} (b2); \draw[arr] (b2) -- node[right, lab] {BN, ReLU6} (b3); \draw[arr] (b3) -- node[right, lab] {BN} (b4);
+    \draw[arr] (b4) -- (2.1,4.4);
+    \draw[arr, dashed] (2.1,0.12) -| (4.1,1.9) |- (b4);
+    \node[lab, fill=black!3, rotate=90] at (4.45,1.95) {skip only if s $=1$, $C_{\mathrm{in}}=C_{\mathrm{out}}$};
+    % (c)
+    \node[pan] at (5.45,4.75) {(c) Encoder and mixing block};
+    \node[lab] (c0) at (7.75,-0.3) {tokens, or slots in the mixing block};
+    \node[op, fill=black!7] (c1) at (7.75,0.55) {LayerNorm};
+    \node[op, fill=sTwo!20] (c2) at (7.75,1.32) {self-attention, 6 heads};
+    \node[add] (c3) at (7.75,2.02) {$+$};
+    \node[op, fill=black!7] (c4) at (7.75,2.78) {LayerNorm};
+    \node[op, fill=sThree!18] (c5) at (7.75,3.52) {MLP $192\to384\to192$};
+    \node[add] (c6) at (7.75,4.15) {$+$};
+    \draw[arr] (c0) -- (c1); \draw[arr] (c1) -- (c2); \draw[arr] (c2) -- (c3); \draw[arr] (c3) -- (c4); \draw[arr] (c4) -- (c5); \draw[arr] (c5) -- (c6); \draw[arr] (c6) -- (7.75,4.55);
+    \draw[arr] (7.75,0.05) -| (9.6,1.0) |- (c3); \draw[arr] (7.75,2.38) -| (9.6,2.5) |- (c6);
+    % (d)
+    \node[pan] at (10.9,4.75) {(d) Reading block};
+    \node[lab] (d0) at (13.85,-0.3) {slots, $12\times192$};
+    \node[op, fill=black!7] (d1) at (13.85,0.55) {LayerNorm};
+    \node[op, fill=sTwo!20] (d2) at (13.85,1.32) {cross-attention, 6 heads};
+    \node[add] (d3) at (13.85,2.02) {$+$};
+    \node[op, fill=black!7] (d4) at (13.85,2.78) {LayerNorm};
+    \node[op, fill=sThree!18] (d5) at (13.85,3.52) {MLP $192\to384\to192$};
+    \node[add] (d6) at (13.85,4.15) {$+$};
+    \draw[arr] (d0) -- (d1); \draw[arr] (d1) -- node[right, lab, inner sep=1pt] {} (d2); \draw[arr] (d2) -- (d3); \draw[arr] (d3) -- (d4); \draw[arr] (d4) -- (d5); \draw[arr] (d5) -- (d6); \draw[arr] (d6) -- (13.85,4.55);
+    \draw[arr] (13.85,0.05) -| (15.65,1.0) |- (d3); \draw[arr] (13.85,2.38) -| (15.65,2.5) |- (d6);
+    \node[lab, text=sOne!75!black] (dm) at (11.55,0.5) {encoded\\plate\\$576\times192$};
+    \draw[mem] (dm.north) |- node[above, lab, pos=0.75, text=sOne!75!black] {$K,V$} (d2.west);
+  \end{scope}
+\end{tikzpicture}

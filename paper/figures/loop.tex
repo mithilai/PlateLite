@@ -1,0 +1,15 @@
+% How the model was developed: the generator is corrected from errors on real photos.
+\begin{tikzpicture}[x=1cm,y=1cm,font=\fontsize{8}{9.6}\selectfont,
+    arr/.style={-{Stealth[length=4.5pt]}, black!65, line width=0.7pt},
+    b/.style={draw=black!50, rounded corners=2pt, align=center, line width=0.5pt, minimum width=3.1cm, minimum height=1.25cm, inner sep=3pt}]
+  \node[b, fill=sTwo!18] (g) at (0,0) {\textbf{Image generator}\\200{,}000 drawn plates};
+  \node[b, fill=sOne!16] (t) at (4.1,0) {\textbf{Train}\\one laptop GPU};
+  \node[b, fill=black!5] (s) at (8.2,0) {\textbf{Synthetic test}\\fonts never trained on};
+  \node[b, fill=sThree!18] (r) at (12.3,0) {\textbf{Development photos}\\27, 61 and 93 real plates};
+  \draw[arr] (g) -- (t); \draw[arr] (t) -- (s); \draw[arr] (s) -- (r);
+  \node[b, fill=sTwo!8, minimum width=6.4cm] (e) at (6.15,-2.1) {\textbf{Look at every misread plate}\\What did the generator never draw? Add it.};
+  \draw[arr] (r.south) |- node[pos=0.75, above, inner sep=2pt] {errors} (e.east); \draw[arr] (e.west) -| node[pos=0.25, above, inner sep=2pt] {new drawing code} (g.south);
+  \node[b, fill=sFour!14, minimum width=6.4cm] (f) at (6.15,-4.2) {\textbf{Final test: 106 new real plates}\\labels and rules fixed before any model was run};
+  \node[b, fill=black!5] (rel) at (12.3,-4.2) {\textbf{Release}\\ONNX, TFLite, Core ML};
+  \draw[arr] (e) -- node[right, inner sep=3pt] {candidate model} (f); \draw[arr] (f) -- (rel);
+\end{tikzpicture}

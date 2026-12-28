@@ -1,0 +1,6 @@
+# Training, evaluation and export. Install PyTorch with CUDA first: https://pytorch.org
+-r requirements.txt
+torch>=2.6
+onnx>=1.17
+onnxscript>=0.3
+pytest>=8.0

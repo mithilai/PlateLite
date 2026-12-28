@@ -1,0 +1,602 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{microtype,booktabs,graphicx,amsmath,xcolor,caption}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{pgfplots}
+\usetikzlibrary{arrows.meta,positioning}
+\pgfplotsset{compat=1.17}
+\usepackage[colorlinks=true,allcolors=blue!45!black]{hyperref}
+\captionsetup{font=small,labelfont=bf}
+\definecolor{sOne}{HTML}{257DE0}
+\definecolor{sTwo}{HTML}{F47230}
+\definecolor{sThree}{HTML}{00B894}
+\definecolor{sFour}{HTML}{7A3FC4}
+\newcommand{\plate}[1]{\texttt{#1}}
+\hypersetup{pdftitle={PlateLite: Reading Indian Licence Plates on Edge Devices with No Real Training Images},pdfauthor={Mithil Maske}}
+
+% ---- Author details. Put the ORCID iD between the braces ----
+\newcommand{\orcid}{0009-0004-5628-9808}
+\newcommand{\orcidline}{\ifx\orcid\empty\textcolor{red}{ORCID: to be added}\else
+  ORCID: \href{https://orcid.org/\orcid}{\orcid}\fi}
+
+\title{\textbf{PlateLite: Reading Indian Licence Plates on\\Edge Devices with No Real Training Images}}
+\author{Mithil Maske\\[2pt]
+  \normalsize Independent Researcher\\
+  \normalsize \href{mailto:mithilm21@gmail.com}{\texttt{mithilm21@gmail.com}}\\
+  \normalsize \orcidline}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Licence plate readers are usually trained on large sets of labelled vehicle photos. Such photos are
+hard to obtain, often carry restrictive terms, and contain personal data. This report describes
+PlateLite, a 2.0-million-parameter recogniser for cropped Indian licence plates that is trained only
+on images drawn by code, without real photos or pretrained weights, and shows step by step how it was made.
+A small convolutional network feeds a transformer in which twelve learned queries each read one character position, so
+one-line and two-line plates share a single path. On 106 new real plates, labelled before any model was run on them,
+PlateLite reads 80 completely correctly (75.5\%, 95\% interval 66.5--82.7\%), and 82 when the crop includes 30\% extra
+space on every side. When it reports a confidence of at least 0.9, it answers 70 of the 106 and gets three wrong. On the same
+plates the best of the other open readers tested, RapidOCR, reads 64 ($p=0.017$). A wider network helped, but much of the progress came from
+looking at misread real plates and teaching the image generator what it had never drawn: line breaks inside the letter series, loose crops, and
+hand-painted lettering. Synthetic test scores did not reveal these gaps. The model is 8.1\,MB, or 2.7\,MB with 8-bit weights.
+Code, generator and weights are released under the Apache License 2.0.
+\end{abstract}
+
+\section{Introduction}
+
+Reading a licence plate from a cropped photo is a mature problem when labelled data is plentiful. It is
+much harder for a small team that has none. Plate photos identify people, public datasets often do not
+state clear terms for commercial use, and collecting images takes time and permission. Indian plates
+add further variety: one-line and two-line layouts, several background colours, and lettering that
+differs widely between vehicles, from embossed plates to numbers painted by hand on trucks.
+
+This report asks how far a recogniser can go when no real image is used for training. The target is a
+model that runs offline on a phone, takes a crop that has already been located by a detector, and
+reads plates seen from the front or moderately from the side. The contributions are practical:
+
+\begin{itemize}
+  \setlength\itemsep{2pt}
+  \item an open generator for Indian plates that covers layout, painted lettering, damage, camera pose, loose cropping and
+        image degradation (Section~\ref{sec:gen});
+  \item a compact recogniser that treats one-line and two-line plates alike (Section~\ref{sec:model});
+  \item a full account of how the model was developed, including which real photos influenced which decision
+        and the failures that synthetic test scores did not reveal (Sections~\ref{sec:training} and~\ref{sec:results});
+  \item a test on 106 new real plates under rules fixed in advance, with a comparison to other open readers.
+\end{itemize}
+
+Training plate readers on synthetic images is not new (Section~\ref{sec:related}). The aim here is an
+openly licensed and reproducible example for Indian plates, with its failures reported.
+
+\section{Related work}
+\label{sec:related}
+
+\paragraph{Synthetic text.} Jaderberg et al.~\cite{jaderberg2014} trained scene-text recognisers
+entirely on rendered words, and Gupta et al.~\cite{gupta2016} placed synthetic text into natural images
+for text localisation. Domain randomisation~\cite{tobin2017} argues that if simulated images vary
+enough, reality looks like one more variation. The generator in this work follows that idea.
+
+\paragraph{Synthetic licence plates.} Bj\"orklund et al.~\cite{bjorklund2017,bjorklund2019} trained
+plate recognition networks on synthetic images. Wang et al.~\cite{wang2017} generated training plates
+with an adversarial network before fine-tuning on real ones. Spruck et al.~\cite{spruck2022} used a
+rendering pipeline and reported large error reductions over training on a real dataset alone. Laroca et
+al.~\cite{laroca2026} compared 16 recognition models on 12 public datasets and found that adding
+synthetic data helps substantially, including when real training data is limited.
+
+\paragraph{Licence plate recognition.} LPRNet~\cite{lprnet} showed that a light convolutional network can
+read plates end to end without segmenting characters. Laroca et al.~\cite{laroca2018,laroca2021}
+built complete detection and recognition systems for several plate layouts. For India, Tanwar et
+al.~\cite{tanwar2021} published a dataset of 16{,}192 images, and Agrawal and
+Joshi~\cite{agrawal2022} studied commercial truck plates, which are often handwritten.
+
+\paragraph{Sequence models.} Recognisers based on connectionist temporal classification, such as
+CRNN~\cite{crnn}, read features from left to right, which does not suit two-line plates directly.
+Learned queries that attend to a whole feature map were popularised for detection by
+DETR~\cite{detr}, and PARSeq~\cite{parseq} uses position queries for scene text. PlateLite uses the same
+principle at a much smaller scale.
+
+\section{Method}
+
+\subsection{Synthetic plate generator}
+\label{sec:gen}
+
+Every training image is drawn by code in six steps (Figure~\ref{fig:pipeline}). Because the program chooses the text, every
+label is exact and no one has to transcribe anything.
+
+\begin{enumerate}
+  \setlength\itemsep{2pt}
+  \item \textbf{Text.} A registration is drawn at random from the formats in
+        Table~\ref{tab:formats}. About 5\% are random strings, which discourage the network from
+        inventing valid-looking plates.
+  \item \textbf{Artwork.} The text is set on one or two lines, using a background colour, lettering, spacing, separators
+        and border chosen at random. Holograms, the \plate{IND} legend, badges, slogans, screws,
+        embossing and worn paint are added with varying probability. Two-line plates may break after the
+        district code, before the number, or inside the letter series.
+  \item \textbf{Damage.} Dirt, hard shadows, glare and scratches are applied.
+  \item \textbf{Pose and crop.} The plate is turned in three dimensions and projected with a simple camera. The
+        absolute yaw has a median of 14\textdegree{} and a 90th percentile of 40\textdegree{}. The crop
+        includes a random amount of vehicle-like background, such as panels, grilles, lamps and unrelated
+        lettering.
+  \item \textbf{Camera.} Resolution loss, motion and defocus blur, exposure and contrast changes, noise and JPEG
+        compression are applied, and the result is converted to grayscale.
+  \item \textbf{Model input.} The crop is stretched to $192\times96$ pixels.
+\end{enumerate}
+
+\begin{figure}[t]
+  \centering
+  \resizebox{\linewidth}{!}{\input{figures/generator.tex}}
+  \caption{How a training image is made, for three generated plates. The first breaks the line inside the letter series, the second uses
+  painted lettering in two colours, and the third is an electric-vehicle plate with flaking paint. All registrations are random.}
+  \label{fig:pipeline}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/generated.png}
+  \caption{Fifteen generated plates: the artwork (colour) and, below it, the image that the network receives (grey). They show Bharat series, state, trade,
+  temporary, military and diplomatic formats, printed and painted lettering, and six background colours. Some images are deliberately
+  almost unreadable.}
+  \label{fig:generated}
+\end{figure}
+
+Lettering comes from two sources. Fonts are taken from families under the SIL Open Font License or the Apache License; six
+families are never used for training and are kept for the synthetic test set. Painted lettering is not a font. Each
+character is a set of strokes drawn with a flat brush, with a random style for each plate and small variations for every
+character, and it is used on 45\% of yellow plates. Figure~\ref{fig:generated} shows more examples.
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{Text formats in the final training set, measured on 60{,}000 of its 200{,}000
+  labels. About 48\% of all plates have two lines. The examples are illustrative.}
+  \label{tab:formats}
+  \begin{tabular}{llr}
+    \toprule
+    Format & Example & Share \\
+    \midrule
+    State registration & \plate{MH12AB1234} & 77.1\% \\
+    Temporary & \plate{T1026MH1234} & 5.0\% \\
+    Random string & \plate{7KX02QF} & 5.0\% \\
+    Bharat (BH) series & \plate{22BH1234AA} & 4.9\% \\
+    Trade certificate & \plate{MH12TC123} & 4.0\% \\
+    Vintage & \plate{ABC1234} & 1.6\% \\
+    Military & \plate{03D123456W} & 1.5\% \\
+    Diplomatic & \plate{45CC12} & 0.9\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Recognition model}
+\label{sec:model}
+
+\begin{figure}[t]
+  \centering
+  \resizebox{\linewidth}{!}{\input{figures/architecture.tex}}
+  \caption{Architecture of PlateLite. (a)~A small CNN turns the crop into 576 tokens, a transformer encoder mixes them,
+  and 12 learned queries, one per character position, read them in one pass. Sizes are channels $\times$ height
+  $\times$ width. The feature maps (one channel each) and the class probabilities are real outputs of the released model for a generated plate.
+  Ten slots return \plate{AP20NB9558}; the last two return ``empty'', shown as dashes. (b)~The CNN block; the expansion $t$ is 2 in the
+  first two blocks and 3 in the other six, and s is the stride of the depthwise convolution, with (2,1) halving the height only. (c,\,d)~The transformer blocks, with normalisation
+  before each step. Dropout of 0.1 on each branch, used only in training, is not drawn.}
+  \label{fig:model}
+\end{figure}
+
+Figure~\ref{fig:model} shows the network and Table~\ref{tab:layers} lists its layers. The input is a grayscale crop stretched to $96\times192$ pixels, whatever its original shape. The model
+first normalises the contrast of each image. A stem convolution and eight inverted residual
+blocks~\cite{mobilenetv2} then reduce it to a $12\times48$ grid of 192-dimensional features. The last reduction halves the
+height only, because characters are narrow and horizontal detail separates them. Learned
+position embeddings are added, and two transformer encoder blocks~\cite{vaswani2017} with six heads
+mix information across the grid.
+
+Twelve learned queries, one per character position, read this grid through two cross-attention blocks. The average of
+all grid features is first added to every query, so each one starts with a summary of the plate. One
+self-attention block lets the positions exchange information. A linear layer then assigns each
+position one of 37 classes: empty, ten digits or 26 letters. Because each query can look anywhere on
+the grid, the network needs no separate path for two-line plates. Figure~\ref{fig:attention} shows that each slot settles on its own
+character and moves to the second line where needed. All positions are predicted in one pass. The
+model has 2{,}009{,}725 parameters.
+
+Two common alternatives were not used. A detector in the style of R-CNN~\cite{rcnn} could find a box for every
+character and classify each one, but the boxes must then be sorted into lines, and a missed box loses
+a character. It also needs a box label for each character, although a generator could supply these. A left-to-right
+sequence model such as CRNN~\cite{crnn} needs only the text, but assumes a single line. Learned queries need
+only the text and make no assumption about lines. These alternatives were not trained for comparison.
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{Layers of the recogniser. Sizes are channels $\times$ height $\times$ width for the CNN and
+  positions $\times$ features for the transformer.}
+  \label{tab:layers}
+  \begin{tabular}{llr}
+    \toprule
+    Stage & Output size & Parameters \\
+    \midrule
+    Input, contrast normalised & $1\times96\times192$ & 0 \\
+    Stem: $3\times3$ convolution, stride 2 & $24\times48\times96$ & 264 \\
+    2 inverted residual blocks, first with stride 2 & $48\times24\times48$ & 14{,}736 \\
+    3 inverted residual blocks, first with stride (2,1) & $80\times12\times48$ & 103{,}824 \\
+    3 inverted residual blocks & $128\times12\times48$ & 260{,}400 \\
+    $1\times1$ convolution & $192\times12\times48$ & 24{,}960 \\
+    Position embeddings & $576\times192$ & 110{,}592 \\
+    2 encoder blocks, self-attention & $576\times192$ & 594{,}048 \\
+    12 learned queries & $12\times192$ & 2{,}304 \\
+    2 reading blocks, cross-attention to the grid & $12\times192$ & 594{,}048 \\
+    1 mixing block, self-attention between slots & $12\times192$ & 297{,}024 \\
+    Normalisation and linear classifier & $12\times37$ & 7{,}525 \\
+    \midrule
+    Total & & 2{,}009{,}725 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.86\linewidth]{figures/attention.png}
+  \caption{Where each slot looks (orange), for one generated one-line plate and one generated two-line plate. The
+  label above each picture is the character that slot returned. The maps are averaged over the heads of the
+  last reading block. Both plates are random and were chosen among those read correctly.}
+  \label{fig:attention}
+\end{figure}
+
+\subsection{Format-aware decoding}
+\label{sec:decode}
+
+Similar characters such as \plate{8}/\plate{B} and \plate{0}/\plate{O} can often be separated by
+position, since Indian formats fix where letters and digits occur. The decoder compares the network's
+own reading with the most likely reading in each supported format. It prefers a formatted reading only
+if its log-probability is within a fixed margin of the original. If the original already matches a
+known format, it is returned unchanged. The confidence of a plate is the probability of its least
+certain position.
+
+This step no longer improves accuracy. On the test set the released model reads 81 plates correctly before decoding and 80
+after it. The decoder is kept because it was part of the system fixed before the test, and because it also supplies the confidence
+value.
+
+\subsection{Training and development}
+\label{sec:training}
+
+\begin{figure}[t]
+  \centering
+  \resizebox{0.9\linewidth}{!}{\input{figures/loop.tex}}
+  \caption{How the model was developed. Real photos were read but never trained on: misread plates showed what the generator
+  had never drawn. The final test used photos that had played no part in this loop.}
+  \label{fig:loop}
+\end{figure}
+
+Training uses AdamW~\cite{adamw} with weight decay 0.02, a one-cycle learning-rate
+schedule~\cite{onecycle}, label smoothing of 0.05~\cite{szegedy2015}, batches of 256, and an exponential
+moving average of the weights. Small random affine changes, noise and contrast inversion are applied
+during training. All work was done on one laptop with an NVIDIA RTX~5050 GPU with 8\,GB of memory.
+
+The model was developed in stages, each starting from the weights of an earlier one (Figure~\ref{fig:loop}).
+S1 to S4 use a smaller network with the same layout: 1{,}373{,}717 parameters, a $12\times24$ grid and 160 features.
+
+\begin{itemize}
+  \setlength\itemsep{2pt}
+  \item \textbf{S1:} random initialisation; 150{,}000 images; 12 passes; peak learning rate 0.002.
+  \item \textbf{S2:} 200{,}000 new images; 14 passes; peak rate 0.0015. The generator gained line breaks
+        inside the letter series, serif and slanted lettering, logos, slogans and vintage formats.
+  \item \textbf{S3:} 200{,}000 new images; 14 passes. The generator gained looser
+        crops and vehicle-like backgrounds. A slowdown of the computer interrupted this run after
+        seven passes (peak rate 0.0015), and it was resumed for seven more with a new schedule
+        (peak rate 0.0009).
+  \item \textbf{S4:} 200{,}000 new images; 14 passes; peak rate 0.0012. The generator gained
+        temporary registrations and two-line plates whose lines differ in height.
+  \item \textbf{Wide:} the network of Figure~\ref{fig:model}. Three designs were first trained for six passes each with one random seed, and
+        this one scored best on synthetic images and on the development photos. It was then trained for 24 passes (peak rate 0.0015) on the images of S3 and S4.
+  \item \textbf{Release:} from Wide; 200{,}000 new images; 14 passes; peak rate 0.0012, with four of the passes on the images of
+        S4. The generator gained painted lettering, long trade numbers, more kinds of separators, cut corners, frames, very wide
+        letters and extra words. One pass took about five and a half minutes.
+\end{itemize}
+
+The checkpoint with the best synthetic test score was kept at every stage. Real photos never chose a checkpoint.
+
+\section{Evaluation data}
+\label{sec:data}
+
+No real image was used to train any model. Four sets of real plates were used to measure them. Three of these guided development and
+are therefore not unbiased; the fourth gives the main result.
+
+\paragraph{Test set (106 plates).} This set was collected after the final training run had finished. Of its plates, 62 come from openly
+licensed photos on Wikimedia Commons and Openverse, and 44 from phone photos in the public sample of the DataCluster Labs
+collection~\cite{datacluster}, used here for evaluation only. The rules were written down before the first photo was downloaded and before any model was run: keep plates in a
+current official format, in Latin letters, fully visible, at least 40 pixels wide and readable by eye in every
+character; keep one plate per vehicle; and leave out numbers that appear in earlier sets. The phone photos were added later under the same
+rules, before any label was final. A text detector marked regions to
+enlarge without reading them, and photos in which it found nothing were checked by eye. All labels were fixed before any recogniser saw
+the photos. The plates come from 101 photos. There are 66 one-line and 40 two-line plates: 55 yellow, 43 white, three black, three green,
+one red and one military. The median plate width is 149 pixels.
+
+The rules also stated in advance how the release would be chosen. S4 and the final model were each run once at 0, 10, 20 and 30\% extra space, and the final model would replace S4 only if
+it read at least as many close crops and more in total over the 0\% and 30\% crops. It did. All
+other results on this set, including S1 to S3, Wide, and crops with 50\% and 75\% extra space, were computed afterwards for analysis.
+
+\paragraph{Development sets.} Set A has 27 plates, used to find the errors of S1. Set B has 61 plates from Wikimedia
+Commons, of which 20 are vintage, military or in other formats; loose crops of 45 of its photos exposed the weakness that S3 was designed to fix. Set C has 93 plates
+in current formats, also from Wikimedia Commons. Sets B and C were transcribed before a model was run on them. All three guided the last changes
+to the generator and the choice of the wide network.
+
+\paragraph{Loose crops.} The crop was widened on every side by a fixed fraction of the plate size, which includes more of the vehicle.
+
+\paragraph{Measures.} A plate counts as correct only if every character is right. Intervals are 95\% Wilson
+intervals. Models are compared on the same photos with a two-sided exact McNemar test. The $p$ values are not corrected for multiple comparisons.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Main result}
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{Plates read completely correctly on the test set of 106 new real plates. The $p$ values compare S4 with the release. Columns S1 to S3
+  and the two last loose crops were computed after the release had been chosen.}
+  \label{tab:main}
+  \begin{tabular}{lrrrrrrr}
+    \toprule
+    & $n$ & S1 & S2 & S3 & S4 & \textbf{Release} & $p$ \\
+    \midrule
+    \textbf{Close crop} & 106 & 58 & 72 & 70 & 70 (66.0\%) & \textbf{80 (75.5\%)} & 0.013 \\
+    \quad 95\% interval & & & & & 56.6--74.4\% & 66.5--82.7\% & \\
+    \quad Character error rate & & 11.8\% & 7.8\% & 8.0\% & 8.7\% & 5.7\% & \\
+    \quad One line & 66 & 41 & 50 & 49 & 48 & 51 & \\
+    \quad Two lines & 40 & 17 & 22 & 21 & 22 & 29 & \\
+    \quad White & 43 & 23 & 29 & 27 & 27 & 34 & \\
+    \quad Yellow & 55 & 31 & 40 & 40 & 39 & 41 & \\
+    \quad Other colours & 8 & 4 & 3 & 3 & 4 & 5 & \\
+    \midrule
+    \textbf{Extra space} 10\% & 106 & 53 & 74 & 74 & 76 (71.7\%) & \textbf{84 (79.2\%)} & 0.039 \\
+    \quad 20\% & 106 & 40 & 55 & 78 & 76 (71.7\%) & \textbf{79 (74.5\%)} & 0.55 \\
+    \quad 30\% & 106 & 22 & 36 & 63 & 70 (66.0\%) & \textbf{82 (77.4\%)} & 0.002 \\
+    \quad 50\% & 106 & 4 & 7 & 38 & 43 (40.6\%) & \textbf{65 (61.3\%)} & $<$0.001 \\
+    \quad 75\% & 106 & 0 & 3 & 14 & 16 (15.1\%) & \textbf{42 (39.6\%)} & $<$0.001 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:main} gives the main result. From close crops the release reads 80 of 106 plates completely correctly, or 75.5\%. Compared with S4 it
+gained twelve plates and lost two. Two-line plates improved most, from 22 to 29 of 40, but one-line plates are still read more often. Phone
+photos and web photos gave similar results, 33 of 44 and 47 of 62.
+
+The remaining errors have recognisable causes: strongly slanted or decorative lettering, slogans and logos that are read as part of the number, look-alike
+characters, and small or blurred two-line plates. The one red plate and the one military plate were both misread.
+
+\subsection{Loosely cropped plates}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width=0.72\linewidth, height=6.2cm,
+      xlabel={Extra space on each side (\% of plate size)}, ylabel={Plates fully correct (\%)},
+      xmin=-2, xmax=78, ymin=0, ymax=100, xtick={0,10,20,30,50,75}, ytick={0,25,50,75,100},
+      axis lines=left, axis line style={gray!60}, tick style={gray!60}, ymajorgrids, grid style={gray!18},
+      label style={font=\small}, tick label style={font=\small},
+      legend style={draw=none, font=\small, at={(0.98,1.02)}, anchor=north east}, legend cell align=left]
+      \addplot[sFour, line width=1.5pt, mark=diamond*, mark size=3.4pt] coordinates {(0,75.5)(10,79.2)(20,74.5)(30,77.4)(50,61.3)(75,39.6)};
+      \addplot[sThree, line width=1.5pt, mark=triangle*, mark size=3.2pt] coordinates {(0,66.0)(10,71.7)(20,71.7)(30,66.0)(50,40.6)(75,15.1)};
+      \addplot[sTwo, line width=1.5pt, mark=square*, mark size=2.3pt] coordinates {(0,67.9)(10,69.8)(20,51.9)(30,34.0)(50,6.6)(75,2.8)};
+      \addplot[sOne, line width=1.5pt, mark=*, mark size=2.4pt] coordinates {(0,54.7)(10,50.0)(20,37.7)(30,20.8)(50,3.8)(75,0)};
+      \legend{Release, S4, S2, S1}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Accuracy on the 106 test plates as the crop includes more of the vehicle. The counts, and those of S3, are in
+  Table~\ref{tab:main}.}
+  \label{fig:loose}
+\end{figure}
+
+Detectors rarely return perfect boxes, so tolerance to loose crops matters in practice. S2 read 72 close crops of the test set, but only 36 when 30\%
+extra space was added (Figure~\ref{fig:loose}). Its generator had drawn mostly tight crops. S3, trained on looser ones, read
+63 (30 gained, three lost, $p<0.001$), with no gain on close crops. The release holds its accuracy up to 30\% extra space and still reads 65 plates at 50\%.
+Beyond that, accuracy falls quickly, and the model should not be used with crops that are mostly vehicle.
+
+\subsection{Network or images?}
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{Effect of the wider network and of the final training images, on the 106 test plates. The model in the first row is S4. Each model was trained
+  once, and the wide network had received more training before the last step.}
+  \label{tab:ablation}
+  \begin{tabular}{llrrrrrr}
+    \toprule
+    Network & Training images & Close & 10\% & 20\% & 30\% & 50\% & 75\% \\
+    \midrule
+    Small & earlier & 70 & 76 & 76 & 70 & 43 & 16 \\
+    Small & final & 74 & 82 & \textbf{80} & 73 & 47 & 16 \\
+    Wide & earlier & 77 & 76 & 77 & 75 & 63 & 26 \\
+    Wide (release) & final & \textbf{80} & \textbf{84} & 79 & \textbf{82} & \textbf{65} & \textbf{42} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The release differs from S4 in two ways: a wider network and new training images. Table~\ref{tab:ablation} separates them. On close crops each change
+alone gives a smaller gain than both together, from 70 to 77 with the network and to 74 with the images, and neither of these is
+significant ($p=0.12$ and $0.34$). The network matters most for very loose crops: at 50\% extra space the wide network reads 63 plates against 43 ($p<0.001$).
+
+\subsection{What each stage taught}
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{Plates read completely correctly on the development sets. These photos guided the design, so the figures are optimistic for the
+  later stages and are shown for completeness.}
+  \label{tab:dev}
+  \begin{tabular}{lrrrrrrr}
+    \toprule
+    & $n$ & S1 & S2 & S3 & S4 & Wide & Release \\
+    \midrule
+    Set A, close crop & 27 & 21 & 24 & 25 & 24 & 22 & 26 \\
+    Set B, close crop & 61 & 34 & 45 & 45 & 44 & 48 & 50 \\
+    Set C, close crop & 93 & 61 & 75 & 72 & 69 & 70 & 78 \\
+    \quad 10\% extra space & 93 & 48 & 62 & 71 & 73 & 71 & 79 \\
+    \quad 20\% extra space & 93 & 33 & 55 & 65 & 69 & 70 & 79 \\
+    \quad 30\% extra space & 93 & 15 & 30 & 54 & 63 & 70 & 70 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:dev} shows the development sets. One case shows how specific a gap in the generator can be. S1 had never seen a line break inside the letter
+series. For one example image of such a plate, turned to 45 simulated camera angles, S1 read 4 views
+correctly. S2, trained with such breaks, read all 45.
+
+The synthetic scores did not show these gaps. On test sets of 6{,}000 images with unseen fonts, each drawn by the generator of its own stage, S1 to S4
+scored 67.2\%, 80.4\%, 79.2\% and 79.4\%, and the release 82.0\%. A synthetic test shares the blind spots of the generator that drew
+it: S2 scored 80.4\% on its own test, yet lost half of its correct readings of real plates when 30\% extra space was added. When the final generator, with its painted
+lettering, drew the test, S4 fell to 71.5\%. The changes to the generator that helped came from looking at a few dozen misread real plates.
+
+\subsection{Confidence}
+
+A reader can be useful at moderate accuracy if it knows when to ask for another photo. At a confidence
+of 0.9 or higher, the release answered 70 of the 106 close crops and got three wrong. S4 answered 55 and got four wrong. With 30\% extra space the release
+answered 76 and got five wrong. These counts are too small to promise a specific error rate.
+
+\subsection{Deployment}
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{Exported files. Synthetic accuracy uses the first 600 (ONNX) or 1{,}000 (TFLite) synthetic test
+  images. Times are per image with two threads on a laptop processor (AMD Ryzen~7~250), not on a phone.}
+  \label{tab:deploy}
+  \begin{tabular}{lrrrr}
+    \toprule
+    File & Size & Synthetic & Test set & Time \\
+    \midrule
+    ONNX, 32-bit & 8.1\,MB & 80.8\% & 80/106 & 17.9\,ms \\
+    ONNX, 8-bit & 2.7\,MB & 78.5\% & 78/106 & 16.4\,ms \\
+    TFLite, 32-bit & 8.1\,MB & 82.5\% & --- & 14.9\,ms \\
+    TFLite, 8-bit weights & 2.6\,MB & 82.7\% & --- & 14.0\,ms \\
+    Core ML, 16-bit & 4.1\,MB & not run & not run & not run \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:deploy} lists the released files. The 8-bit ONNX file uses static integer
+quantisation~\cite{jacob2017} calibrated on 400 training images. It is three times smaller and read two plates fewer.
+The Core ML file was converted but has not been run on Apple hardware. Speed on phones has not been
+measured.
+
+\subsection{Comparison with open recognisers}
+\label{sec:compare}
+
+\begin{table}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{5pt}
+  \caption{Plates read completely correctly by PlateLite and by openly licensed readers on the 106 test plates. The letter O
+  and the digit 0 count as equal for every reader. Size is the sum of the model files used. Times are per plate on the laptop
+  processor with two threads: medians of three runs with no other work running. EasyOCR was not timed.}
+  \label{tab:compare}
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    Reader & Close crop & One line & Two lines & 30\% extra & Size & Time \\
+    & & (66) & (40) & space & & \\
+    \midrule
+    PlateLite & \textbf{80} & \textbf{51} & \textbf{29} & \textbf{82} & 8.1\,MB & 17.9\,ms \\
+    RapidOCR, PP-OCRv6 small & 64 & 43 & 21 & 63 & 31.7\,MB & 439\,ms \\
+    fast-plate-ocr, XS v2 & 39 & 32 & 7 & 14 & \textbf{3.3\,MB} & \textbf{3.3\,ms} \\
+    fast-plate-ocr, S v2 & 24 & 15 & 9 & 17 & 5.3\,MB & 24.1\,ms \\
+    EasyOCR & 17 & 10 & 7 & 15 & 98.3\,MB & --- \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Table~\ref{tab:compare} compares PlateLite with three open projects: fast-plate-ocr 1.1.0~\cite{fastplateocr} (MIT), a plate
+recogniser trained for many countries, and the general text readers RapidOCR 3.10.1~\cite{rapidocr}, which runs
+PP-OCRv6~\cite{ppocrv6}, and EasyOCR 1.7.2~\cite{easyocr} (both Apache-2.0). The general readers find and read text in two
+stages. Their enlargement and padding were chosen on development set A, their text boxes were joined
+from top to bottom and left to right, and a leading \plate{IND} was removed. No reader was fine-tuned.
+
+PlateLite reads more plates than every other reader tested. Against RapidOCR, the strongest of them, 28 plates were read only by PlateLite and twelve only by
+RapidOCR ($p=0.017$); with 30\% extra space the counts are 31 and twelve ($p=0.005$). The differences from the others are larger ($p<0.001$). PlateLite's
+file is about a quarter of the size of RapidOCR's, and it ran about 25 times faster in this setup. The smallest fast-plate-ocr model is smaller and
+faster still, but read half as many plates.
+
+This comparison favours PlateLite in two respects. It was built for Indian plates and knows their formats, while the
+others were not, and the test set also helped confirm the release over S4. The results say nothing about plates from other
+countries.
+
+\section{Limitations}
+
+\begin{itemize}
+  \setlength\itemsep{2pt}
+  \item \textbf{Small test set.} With 106 plates, the 95\% interval spans about 16 percentage points. Black, green, red and military
+        plates are barely represented, and blue ones not at all.
+  \item \textbf{Used once.} The test set chose the release over S4, so its result may be slightly optimistic, and it
+        cannot serve as a fresh test for a later model.
+  \item \textbf{Labels.} Each plate was transcribed once with an AI tool, without a second independent annotator. For 22 of the phone photos the
+        collection's own text label could be compared, and all 22 agreed.
+  \item \textbf{Selection.} Plates that could not be read by eye were left out, which makes the test easier than real use. The photos
+        do not represent traffic cameras.
+  \item \textbf{Causes.} Several parts of the generator changed at every stage, and each model was trained once.
+        Table~\ref{tab:ablation} separates the network from the images, but not one drawing change from another.
+  \item \textbf{Limited comparison.} Only three open projects were compared, on Indian plates and without
+        fine-tuning. Other settings could improve their results.
+  \item \textbf{Coverage.} Temporary registrations are in the training images, but the model has been tried on
+        only one example image of such a plate. Highly decorative lettering, regional scripts and upside-down photos are not supported.
+\end{itemize}
+
+\section{Responsible use}
+
+Licence plates can identify people. The test photos and their transcriptions are not redistributed,
+and none of the test registrations is printed in this report. The model runs offline and sends nothing to
+the author. At about three correct plates in four, it should not decide fines, access or any other
+matter where a wrong reading causes harm without a person checking it.
+
+\section{Conclusion}
+
+A 2.0-million-parameter model trained only on drawn images read 80 of 106 new real Indian
+plates completely correctly, more than the other open readers tested. For others who
+must start without data, the most useful step was to test on a few dozen real photos early, and then teach
+the generator what those photos contain. Future work includes a larger test
+set, training on openly licensed real photos, and tests on phones.
+
+\section*{Code and model availability}
+
+Code, generator, trained weights and exported models are available under the Apache License 2.0 at
+\url{https://github.com/mithilai/PlateLite}. This report describes the first public release, version 1.0.0.
+
+\section*{Use of AI tools}
+
+AI tools assisted with writing the software, transcribing the test plates, running the experiments and
+drafting this report. The author takes responsibility for its content.
+
+\begin{thebibliography}{99}
+\small
+\bibitem{agrawal2022} S.~Agrawal and K.~D. Joshi. Indian commercial truck license plate detection and recognition for weighbridge automation. \emph{arXiv:2211.13194}, 2022.
+\bibitem{parseq} D.~Bautista and R.~Atienza. Scene text recognition with permuted autoregressive sequence models. \emph{arXiv:2207.06966}, 2022.
+\bibitem{bjorklund2017} T.~Bj\"orklund, A.~Fiandrotti, M.~Annarumma, G.~Francini, and E.~Magli. Automatic license plate recognition with convolutional neural networks trained on synthetic data. In \emph{IEEE 19th International Workshop on Multimedia Signal Processing (MMSP)}, 2017. doi:10.1109/MMSP.2017.8122260.
+\bibitem{bjorklund2019} T.~Bj\"orklund, A.~Fiandrotti, M.~Annarumma, G.~Francini, and E.~Magli. Robust license plate recognition using neural networks trained on synthetic images. \emph{Pattern Recognition}, 93:134--146, 2019. doi:10.1016/j.patcog.2019.04.007.
+\bibitem{datacluster} DataCluster Labs. Indian number plates dataset, public sample. \url{https://www.kaggle.com/datasets/dataclusterlabs/indian-number-plates-dataset}.
+\bibitem{detr} N.~Carion, F.~Massa, G.~Synnaeve, N.~Usunier, A.~Kirillov, and S.~Zagoruyko. End-to-end object detection with transformers. \emph{arXiv:2005.12872}, 2020.
+\bibitem{rcnn} R.~Girshick, J.~Donahue, T.~Darrell, and J.~Malik. Rich feature hierarchies for accurate object detection and semantic segmentation. \emph{arXiv:1311.2524}, 2013.
+\bibitem{gupta2016} A.~Gupta, A.~Vedaldi, and A.~Zisserman. Synthetic data for text localisation in natural images. \emph{arXiv:1604.06646}, 2016.
+\bibitem{fastplateocr} ankandrew. fast-plate-ocr, version 1.1.0. Software, MIT License. \url{https://github.com/ankandrew/fast-plate-ocr}.
+\bibitem{easyocr} JaidedAI. EasyOCR, version 1.7.2. Software, Apache License 2.0. \url{https://github.com/JaidedAI/EasyOCR}.
+\bibitem{jacob2017} B.~Jacob, S.~Kligys, B.~Chen, M.~Zhu, M.~Tang, A.~Howard, H.~Adam, and D.~Kalenichenko. Quantization and training of neural networks for efficient integer-arithmetic-only inference. \emph{arXiv:1712.05877}, 2017.
+\bibitem{jaderberg2014} M.~Jaderberg, K.~Simonyan, A.~Vedaldi, and A.~Zisserman. Synthetic data and artificial neural networks for natural scene text recognition. \emph{arXiv:1406.2227}, 2014.
+\bibitem{laroca2018} R.~Laroca, E.~Severo, L.~A. Zanlorensi, L.~S. Oliveira, G.~R. Gon\c{c}alves, W.~R. Schwartz, and D.~Menotti. A robust real-time automatic license plate recognition based on the YOLO detector. \emph{arXiv:1802.09567}, 2018.
+\bibitem{laroca2021} R.~Laroca, L.~A. Zanlorensi, G.~R. Gon\c{c}alves, E.~Todt, W.~R. Schwartz, and D.~Menotti. An efficient and layout-independent automatic license plate recognition system based on the YOLO detector. \emph{IET Intelligent Transport Systems}, 15(4):483--503, 2021.
+\bibitem{laroca2026} R.~Laroca, V.~Estevam, G.~J.~P. Moreira, R.~Minetto, and D.~Menotti. Advancing multinational license plate recognition through synthetic and real data fusion: A comprehensive evaluation. \emph{arXiv:2601.07671}, 2026.
+\bibitem{adamw} I.~Loshchilov and F.~Hutter. Decoupled weight decay regularization. \emph{arXiv:1711.05101}, 2017.
+\bibitem{mobilenetv2} M.~Sandler, A.~Howard, M.~Zhu, A.~Zhmoginov, and L.-C. Chen. MobileNetV2: Inverted residuals and linear bottlenecks. In \emph{CVPR}, pages 4510--4520, 2018.
+\bibitem{crnn} B.~Shi, X.~Bai, and C.~Yao. An end-to-end trainable neural network for image-based sequence recognition and its application to scene text recognition. \emph{arXiv:1507.05717}, 2015.
+\bibitem{onecycle} L.~N. Smith and N.~Topin. Super-convergence: Very fast training of neural networks using large learning rates. \emph{arXiv:1708.07120}, 2017.
+\bibitem{rapidocr} RapidAI. RapidOCR, version 3.10.1. Software, Apache License 2.0. \url{https://github.com/RapidAI/RapidOCR}.
+\bibitem{spruck2022} A.~Spruck, M.~Gruber, A.~Maier, D.~Moussa, J.~Seiler, C.~Riess, and A.~Kaup. Synthesizing annotated image and video data using a rendering-based pipeline for improved license plate recognition. \emph{arXiv:2209.14448}, 2022.
+\bibitem{szegedy2015} C.~Szegedy, V.~Vanhoucke, S.~Ioffe, J.~Shlens, and Z.~Wojna. Rethinking the Inception architecture for computer vision. \emph{arXiv:1512.00567}, 2015.
+\bibitem{tanwar2021} S.~Tanwar, A.~Tiwari, and R.~Chowdhry. Indian licence plate dataset in the wild. \emph{arXiv:2111.06054}, 2021.
+\bibitem{tobin2017} J.~Tobin, R.~Fong, A.~Ray, J.~Schneider, W.~Zaremba, and P.~Abbeel. Domain randomization for transferring deep neural networks from simulation to the real world. \emph{arXiv:1703.06907}, 2017.
+\bibitem{vaswani2017} A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez, {\L}.~Kaiser, and I.~Polosukhin. Attention is all you need. \emph{arXiv:1706.03762}, 2017.
+\bibitem{wang2017} X.~Wang, Z.~Man, M.~You, and C.~Shen. Adversarial generation of training examples: Applications to moving vehicle license plate recognition. \emph{arXiv:1707.03124}, 2017.
+\bibitem{lprnet} S.~Zherzdev and A.~Gruzdev. LPRNet: License plate recognition via deep neural networks. \emph{arXiv:1806.10447}, 2018.
+\bibitem{ppocrv6} Y.~Zhang, X.~Wang, M.~Lin, et~al. PP-OCRv6: From 1.5M to 34.5M parameters, surpassing billion-scale VLMs on OCR tasks. \emph{arXiv:2606.13108}, 2026.
+\end{thebibliography}
+\end{document}

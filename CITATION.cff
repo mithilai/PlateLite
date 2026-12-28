@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use this project, please credit Mithil Maske using the details below."
+title: "PlateLite"
+abstract: "Offline license plate OCR for phones and edge devices, trained on synthetic Indian number plates."
+type: software
+authors:
+  - given-names: Mithil
+    family-names: Maske
+    orcid: "https://orcid.org/0009-0004-5628-9808"
+repository-code: "https://github.com/mithilai/PlateLite"
+license: Apache-2.0
+version: 1.0.0
+date-released: "2026-12-29"
