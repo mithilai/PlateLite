@@ -9,7 +9,7 @@ included, and so is everything used to make it.
 
 Created by **Mithil Maske**. Free for commercial use; [please give credit](#licence-and-credit).
 
-[Model on Hugging Face](https://huggingface.co/Mithil-AI/platelite) · [Technical report](https://doi.org/10.5281/zenodo.25728819) ([PDF](paper/platelite.pdf))
+[Model on Hugging Face](https://huggingface.co/Mithil-AI/platelite) · [Technical report](https://doi.org/10.5281/zenodo.25728819) ([PDF](paper/platelite.pdf)) · [Article](https://medium.com/@mithilmaske/i-built-a-license-plate-reader-with-zero-real-training-photos-202eac212386)
 
 - One-line and two-line plates
 - Photos from the front or slightly from the side
