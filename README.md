@@ -89,7 +89,7 @@ Times are for two threads on a laptop processor. The comparison favours PlateLit
 Indian plates; the others are general readers or cover many countries.
 
 This is a small test set, so expect your results to differ: the 95% interval is 67–83%. Plates that
-could not be read by eye were left out, each label was written once with an AI tool, and the same test was used to choose
+could not be read by eye were left out, the labels were written with an AI tool and then all checked by the author, and the same test was used to choose
 this model over an earlier candidate.
 
 **Known weak spots:** strongly slanted or decorative lettering, extra text and logos on the plate,
