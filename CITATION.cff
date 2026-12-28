@@ -11,3 +11,14 @@ repository-code: "https://github.com/mithilai/PlateLite"
 license: Apache-2.0
 version: 1.0.0
 date-released: "2026-12-29"
+references:
+  - type: report
+    title: "PlateLite: Reading Indian Licence Plates on Edge Devices with No Real Training Images"
+    authors:
+      - given-names: Mithil
+        family-names: Maske
+        orcid: "https://orcid.org/0009-0004-5628-9808"
+    institution:
+      name: Zenodo
+    year: 2026
+    doi: 10.5281/zenodo.25728819

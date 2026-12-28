@@ -9,7 +9,7 @@ included, and so is everything used to make it.
 
 Created by **Mithil Maske**. Free for commercial use; [please give credit](#licence-and-credit).
 
-[Model on Hugging Face](https://huggingface.co/Mithil-AI/platelite) · [Technical report (PDF)](paper/platelite.pdf)
+[Model on Hugging Face](https://huggingface.co/Mithil-AI/platelite) · [Technical report](https://doi.org/10.5281/zenodo.25728819) ([PDF](paper/platelite.pdf))
 
 - One-line and two-line plates
 - Photos from the front or slightly from the side
@@ -177,7 +177,7 @@ The lesson that mattered most: **test on real plates early, then fix the data.**
 
 The scores on generated test images did not show any of these gaps. Only real photos did.
 
-The full story, with the failures, is in the [technical report](paper/platelite.pdf). If you have been asked to
+The full story, with the failures, is in the [technical report](https://doi.org/10.5281/zenodo.25728819). If you want to
 build something like this with no data, start with `platelite/synth.py` and change it to match your own plates.
 
 ## Train it yourself
@@ -213,6 +213,18 @@ and keep the copyright notices and the [NOTICE](NOTICE) file.
 Please also credit the project where people can see it, such as an About page, README or paper:
 
 > Plate reading by [PlateLite](https://github.com/mithilai/PlateLite), created by Mithil Maske
+
+In a paper, please cite the technical report:
+
+```bibtex
+@techreport{maske2026platelite,
+  author      = {Maske, Mithil},
+  title       = {{PlateLite}: Reading {Indian} Licence Plates on Edge Devices with No Real Training Images},
+  institution = {Zenodo},
+  year        = {2026},
+  doi         = {10.5281/zenodo.25728819}
+}
+```
 
 Fonts and other components keep their own licences; see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
